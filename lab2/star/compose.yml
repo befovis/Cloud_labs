@@ -9,6 +9,7 @@ services:
       interval: 2s
 
   backend:
+    restart: unless-stopped
     cpus: "${LAB2_CPU:-1.0}"
     mem_limit: "${LAB2_MEMORY:-512m}"
     memswap_limit: "${LAB2_MEMORY:-512m}"
@@ -22,9 +23,13 @@ services:
         exec gunicorn --bind 0.0.0.0:5000 --workers 2 --timeout 60 --access-logfile - load_app:app
 
   frontend:
+    restart: unless-stopped
     cpus: 0.5
     mem_limit: 64m
     memswap_limit: 64m
+    depends_on:
+      backend:
+        condition: service_healthy
     ports: !override
       - target: 80
         host_ip: 127.0.0.1

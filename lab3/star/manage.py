@@ -90,9 +90,14 @@ def apply(release, password):
 
     compose(release, password, "up", "-d", "--no-build", "--wait", "--wait-timeout", "90", "db")
     compose(release, password, "up", "-d", "--no-build", "--pull", "never", "--no-deps", "backend")
-    # Nginx получает адрес backend при старте, поэтому frontend тоже пересоздаётся.
-    compose(release, password, "up", "-d", "--no-build", "--pull", "never",
-            "--no-deps", "--force-recreate", "frontend")
+    # Перечитывание конфигурации обновляет адрес backend, сохраняя порт Nginx.
+    frontend = compose(release, password, "ps", "-q", "frontend", capture=True)
+    current_image = docker("inspect", "-f", "{{.Image}}", frontend, capture=True) if frontend else None
+    if current_image == release["frontend"]["id"]:
+        compose(release, password, "exec", "-T", "frontend", "nginx", "-s", "reload")
+    else:
+        compose(release, password, "up", "-d", "--no-build", "--pull", "never",
+                "--no-deps", "frontend")
     for service in ("backend", "frontend"):
         container = compose(release, password, "ps", "-q", service, capture=True)
         actual = docker("inspect", "-f", "{{.Image}}", container, capture=True)
@@ -105,7 +110,7 @@ def apply(release, password):
         status, payload, image = request(url, "/api/health")
         if (status == release["health"] and image == release["backend"]["ref"]
                 and isinstance(payload, dict) and payload.get("status") == release["marker"]):
-            print(f"{release['name']}: GET /api/health → {status} {json.dumps(payload)}")
+            print(f"{release['name']}: GET {url}/api/health → {status} {json.dumps(payload)}")
             return url
         time.sleep(1)
     raise RuntimeError(f"{release['name']}: ожидаемое состояние API не наступило")
@@ -175,8 +180,15 @@ def demo(password):
     print(json.dumps(read_state(), indent=2))
 
     break_release(password)
+    if base_url(read_state()["current"], password) != url:
+        raise RuntimeError("Адрес сервиса изменился после установки битого релиза")
     print(json.dumps(read_state(), indent=2))
-    url = rollback(password)
+    if rollback(password) != url:
+        raise RuntimeError("Адрес сервиса изменился после отката")
+    curl = ("curl", "-fsS", "--max-time", "5", "--noproxy", "*",
+            "--write-out", r"\nHTTP %{http_code}\n", url + "/api/health")
+    print("$", shlex.join(curl), flush=True)
+    subprocess.run(curl, check=True)
     code, notes, _ = request(url, "/api/notes")
     if code != 200 or note not in notes:
         raise RuntimeError("После отката пропала контрольная заметка")

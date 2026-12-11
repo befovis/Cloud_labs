@@ -25,14 +25,14 @@ def run(*args, env=None, capture=False, check=True):
     return result.stdout.strip() if capture else None
 
 
-def request(url, note=None):
+def request(url, note=None, timeout=45):
     req = Request(url)
     if note is not None:
         req = Request(url, json.dumps({"text": note}).encode(),
                       {"Content-Type": "application/json"})
     started = time.monotonic()
     try:
-        with HTTP.open(req, timeout=45) as response:
+        with HTTP.open(req, timeout=timeout) as response:
             status = response.status
             body = json.load(response)
     except HTTPError as error:
@@ -53,8 +53,10 @@ def check_recovery(compose, base):
     code, note, _ = request(url, "Запись до перезапуска PostgreSQL")
     require(code == 201, f"Не удалось сохранить заметку: HTTP {code}")
     db_id = compose("ps", "-q", "db", capture=True)
+    backend_id = compose("ps", "-q", "backend", capture=True)
     before = int(run("docker", "inspect", "-f", "{{.RestartCount}}", db_id, capture=True))
     print(f"До остановки: db={db_id}, RestartCount={before}, заметка={note['id']}")
+    print("Завершаем процесс PostgreSQL сигналом SIGQUIT внутри контейнера.")
     time.sleep(10)
     compose("exec", "-T", "--user", "postgres", "db", "sh", "-c", "kill -QUIT 1",
             check=False)
@@ -62,11 +64,15 @@ def check_recovery(compose, base):
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         count = int(run("docker", "inspect", "-f", "{{.RestartCount}}", db_id, capture=True))
-        code, _, _ = request(base + "/api/health")
+        code, _, _ = request(base + "/api/health", timeout=3)
         print(f"RestartCount={count}, HTTP {code}")
         if count > before and code == 200:
             require(compose("ps", "-q", "db", capture=True) == db_id, "Контейнер БД сменился")
+            require(compose("ps", "-q", "backend", capture=True) == backend_id,
+                    "Контейнер backend сменился")
             print(f"PostgreSQL восстановился: db={db_id}, RestartCount={count}, HTTP 200")
+            run("curl", "-fsS", "--max-time", "5", "--noproxy", "*",
+                "--write-out", r"\nHTTP %{http_code}\n", base + "/api/health")
             return note
         time.sleep(1)
     raise RuntimeError("PostgreSQL не восстановился за 60 секунд")
@@ -103,9 +109,9 @@ def sample(compose, name, base, route, total, concurrency):
     return before, after, all_ok
 
 
-def restart_app(compose, env, cpu, memory):
-    env.update(LAB2_CPU=cpu, LAB2_MEMORY=memory)
-    print(f"\nЛимиты backend: {cpu} CPU / {memory}")
+def set_memory_limit(compose, env, memory):
+    env["LAB2_MEMORY"] = memory
+    print(f"\nЛимиты backend: {env['LAB2_CPU']} CPU / {memory}")
     for service in ("backend", "frontend"):
         compose("up", "-d", "--no-deps", "--force-recreate", "--no-build", "--wait",
                 "--wait-timeout", "90", service)
@@ -128,18 +134,20 @@ def main():
         base = "http://" + compose("port", "frontend", "80", capture=True)
         note = check_recovery(compose, base)
 
-        base = restart_app(compose, env, "0.10", "512m")
+        backend = compose("ps", "-q", "backend", capture=True)
+        print("\nСнижаем лимит работающего backend до 0.10 CPU.")
+        run("docker", "update", "--cpus", "0.10", backend)
         before, after, all_ok = sample(compose, "cpu-0.10", base, "/api/lab/cpu", 80, 8)
         require(all_ok, "Часть запросов CPU не получила HTTP 200")
         require(after["nr_throttled"] > before["nr_throttled"], "Не зафиксирован CPU throttling")
 
-        base = restart_app(compose, env, "1.0", "96m")
+        base = set_memory_limit(compose, env, "96m")
         before, after, all_ok = sample(compose, "memory-96m", base, "/api/lab/memory", 8, 1)
         compose("logs", "--no-color", "--tail", "25", "backend")
         require(after["oom_kill"] > before["oom_kill"], "Не зафиксирован OOM kill")
         require(not all_ok, "При OOM ожидалась ошибка хотя бы одного запроса")
 
-        base = restart_app(compose, env, "1.0", "512m")
+        base = set_memory_limit(compose, env, "512m")
         _, _, all_ok = sample(compose, "cpu-stable", base, "/api/lab/cpu", 80, 8)
         require(all_ok, "CPU при рабочих лимитах: есть ошибки HTTP")
         before, after, all_ok = sample(compose, "memory-stable", base, "/api/lab/memory", 8, 1)

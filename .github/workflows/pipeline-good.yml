@@ -113,13 +113,19 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Write .env for compose
+        env:
+          DB_NAME: ${{ vars.DB_NAME || 'lab0_notes' }}
+          DB_USER: ${{ vars.DB_USER || 'lab0_user' }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          BACKEND_IMAGE: ${{ needs.build-scan-push.outputs.image_tag }}
         run: |
-          cat <<EOF > lab3/.env
-          DB_NAME=${{ vars.DB_NAME || 'lab0_notes' }}
-          DB_USER=${{ vars.DB_USER || 'lab0_user' }}
-          DB_PASSWORD=${{ secrets.DB_PASSWORD }}
-          BACKEND_IMAGE=${{ needs.build-scan-push.outputs.image_tag }}
-          EOF
+          if [ -z "$DB_PASSWORD" ]; then
+            DB_PASSWORD=$(openssl rand -hex 24)
+            echo "::add-mask::$DB_PASSWORD"
+          fi
+          umask 077
+          printf 'DB_NAME=%s\nDB_USER=%s\nDB_PASSWORD=%s\nBACKEND_IMAGE=%s\n' \
+            "$DB_NAME" "$DB_USER" "$DB_PASSWORD" "$BACKEND_IMAGE" > lab3/.env
 
       - name: Deploy stack
         run: docker compose -f lab3/docker-compose.ci.yml --env-file lab3/.env up -d --build

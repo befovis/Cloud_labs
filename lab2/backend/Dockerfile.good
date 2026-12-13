@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # ---- Этап сборки: ставим зависимости отдельно от финального образа ----
 # FIX: зафиксированная версия базового образа вместо "latest".
 FROM python:3.13.0-slim AS builder
@@ -8,6 +6,8 @@ WORKDIR /app
 # FIX: requirements.txt копируется и устанавливается ДО остального кода —
 # пока он не меняется, Docker переиспользует этот слой из кеша.
 COPY requirements.txt .
+ARG PIP_INDEX_URL
+ARG PIP_TRUSTED_HOST
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 # ---- Финальный этап: только то, что нужно для запуска ----

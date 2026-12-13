@@ -1,0 +1,31 @@
+nginx version: nginx/1.26.3
+Стенд: 127.0.0.1:33939, только учебные файлы
+Прогон с исходной конфигурацией
+2026/12/13 15:52:02 [warn] 20#20: the "user" directive makes sense only if the master process runs with super-user privileges, ignored in /tmp/lab1-61kybgox/nginx.conf:1
+nginx: the configuration file /tmp/lab1-61kybgox/nginx.conf syntax is ok
+nginx: configuration file /tmp/lab1-61kybgox/nginx.conf test is successful
+2026/12/13 15:52:02 [warn] 21#21: the "user" directive makes sense only if the master process runs with super-user privileges, ignored in /tmp/lab1-61kybgox/nginx.conf:1
+1. Проверка границы каталога alias
+GET https://notes.test/docs/guide.txt -> HTTP 200
+GET https://notes.test/docs../outside.txt -> HTTP 404
+Контрольный файл за пределами docs недоступен.
+2. Проверка выдачи скрытого файла
+GET https://notes.test/docs/.lab-check -> HTTP 200
+Получена контрольная строка скрытого учебного файла.
+3. Проверка доступных страниц через ffuf
+ffuf: 4 пути из учебного списка, 2 запроса в секунду
+ffuf version: 2.1.0-dev
+ffuf /admin/: HTTP 401
+ffuf /docs/.lab-check: HTTP 200
+ffuf /docs/guide.txt: HTTP 200
+ffuf /missing-page: HTTP 404
+GET https://notes.test/admin/ -> HTTP 401
+Повторная проверка после исправления временной конфигурации
+2026/12/13 15:52:04 [warn] 41#41: the "user" directive makes sense only if the master process runs with super-user privileges, ignored in /tmp/lab1-61kybgox/nginx.conf:1
+nginx: the configuration file /tmp/lab1-61kybgox/nginx.conf syntax is ok
+nginx: configuration file /tmp/lab1-61kybgox/nginx.conf test is successful
+2026/12/13 15:52:04 [warn] 42#42: the "user" directive makes sense only if the master process runs with super-user privileges, ignored in /tmp/lab1-61kybgox/nginx.conf:1
+GET https://notes.test/docs/.lab-check -> HTTP 404
+GET https://notes.test/docs/guide.txt -> HTTP 200
+GET https://notes.test/admin/ -> HTTP 401
+Контрольная строка больше не выдаётся. PASS

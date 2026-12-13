@@ -16,7 +16,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 lab1/star/audit.py
+      - name: Установить nginx и ffuf
+        run: |
+          if ! command -v nginx >/dev/null || ! command -v ffuf >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y nginx ffuf
+          fi
+      - run: python3 -u lab1/star/audit.py
 
   docker:
     runs-on: ubuntu-latest
